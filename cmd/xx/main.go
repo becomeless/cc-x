@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,6 +106,9 @@ func parseArgs(argv []string) (options, error) {
 			v, err := takeVal(a)
 			if err != nil {
 				return o, err
+			}
+			if strings.TrimSpace(v) == "" { // 分开传的空值也要报错（与 npm 版、与 = 形式一致），否则 `--model "$M"` 里 M 为空会静默按配置启动
+				return o, fmt.Errorf("%s requires a value", a)
 			}
 			setLaunchOpt(&o, a, v)
 		case strings.HasPrefix(a, "--model=") || strings.HasPrefix(a, "--subagent-model=") || strings.HasPrefix(a, "--effort="):
@@ -371,12 +375,16 @@ func normalizeHost(raw string) string {
 // runListJSON 输出配置清单 JSON（给脚本/技能用，替代它们直接去读 providers.json 而碰到明文密钥）。
 func runListJSON(store *config.Store) int {
 	out := buildListEntries(store)
-	b, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
+	// 不转义 & < >，与 npm 版 JSON.stringify 的输出逐字节一致
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(out); err != nil {
 		fmt.Fprintf(os.Stderr, "  %s\n", err.Error())
 		return 1
 	}
-	fmt.Println(string(b))
+	fmt.Print(buf.String())
 	return 0
 }
 

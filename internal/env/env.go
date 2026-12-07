@@ -69,7 +69,7 @@ var tierModelKeys = []string{
 //   - model 非空：四个档位和子代理（CLAUDE_CODE_SUBAGENT_MODEL）都换成它——「整个会话都走这个模型」；
 //   - subagent 非空：只把子代理和 haiku 档换成它，主会话模型不动。用于「主模型推理强但不会看图，子代理要看图」。
 //
-// 两者都给时，先套 model 再套 subagent（subagent 覆盖子代理与 haiku 档）。只动受管键里已有的变量，不新增键。
+// 两者都给时，先套 model 再套 subagent（subagent 覆盖子代理与 haiku 档）。model 会无条件设置四个档位和子代理（都是受管键）；subagent 只设子代理与 haiku 档。
 func ApplyModelOverride(model, subagent string) {
 	if m := strings.TrimSpace(model); m != "" {
 		for _, k := range tierModelKeys {

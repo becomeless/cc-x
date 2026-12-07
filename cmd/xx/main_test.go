@@ -80,6 +80,14 @@ func TestParseArgsDoubleDashIsNotAValue(t *testing.T) {
 			t.Fatalf("%q 应报错", a)
 		}
 	}
+	// 分开传的空值同样报错（审查发现过 Go 版静默放过）
+	for _, k := range []string{"--model", "--subagent-model", "--effort"} {
+		for _, v := range []string{"", "  "} {
+			if _, err := parseArgs([]string{"p", "-s", k, v}); err == nil || !strings.Contains(err.Error(), "requires a value") {
+				t.Fatalf("%s %q 应报缺值，got %v", k, v, err)
+			}
+		}
+	}
 }
 
 func TestNormalizeHost(t *testing.T) {
