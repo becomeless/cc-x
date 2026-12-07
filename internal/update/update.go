@@ -77,6 +77,12 @@ func UpgradeCommand(current string) string {
 	if shouldUseSelfUpdate(current) {
 		return selfUpdateCmd
 	}
+	return installerCommand()
+}
+
+// installerCommand 返回一行安装器命令。`xx update` 自己失败时的兜底必须用它，
+// 不能用 UpgradeCommand——新版本下后者返回的就是 `xx update`，等于让人重跑失败的命令。
+func installerCommand() string {
 	if runtime.GOOS == "windows" {
 		return winUpgrade
 	}

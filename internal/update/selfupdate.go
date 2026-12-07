@@ -10,6 +10,7 @@ package update
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -99,9 +100,16 @@ func latestVersion() (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "curl", "-s", "--max-redirs", "0",
-		"-o", nullDev, "-w", "%{redirect_url}", latestURL).Output()
+	// -S 让 curl 把失败原因（超时、证书、代理、DNS…）写到 stderr，带进错误信息；否则只剩一句 exit status N
+	cmd := exec.CommandContext(ctx, "curl", "-sS", "--max-redirs", "0",
+		"-o", nullDev, "-w", "%{redirect_url}", latestURL)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
+		if s := strings.TrimSpace(stderr.String()); s != "" {
+			return "", fmt.Errorf("curl: %s (%w)", s, err)
+		}
 		return "", fmt.Errorf("curl: %w", err)
 	}
 	m := tagRe.FindStringSubmatch(strings.TrimSpace(string(out)))
@@ -465,6 +473,6 @@ func RunSelfUpdate(current string) int {
 // failSelfUpdate 打印失败原因 + 安装命令兜底，返回退出码 1。
 func failSelfUpdate(err error, current string) int {
 	fmt.Fprintf(os.Stderr, "  %s\n", i18n.T("update.failed", err.Error()))
-	fmt.Fprintf(os.Stderr, "  %s\n", i18n.T("update.fallback", UpgradeCommand(current)))
+	fmt.Fprintf(os.Stderr, "  %s\n", i18n.T("update.fallback", installerCommand()))
 	return 1
 }
