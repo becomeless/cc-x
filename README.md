@@ -126,6 +126,12 @@ xx DeepSeek        # 设为默认
 xx DeepSeek -s     # 本次启用，立即启动 Claude（--session 同义）
 xx -l              # 列出所有配置及状态（--list 同义）
 xx update          # 检查并更新到最新版本
+
+# 给脚本/自动化用（都配合 -s；不给配置名则用默认配置）
+xx DeepSeek -s -q --effort low -- -p "只回复 ok" --output-format json   # -q 不打横幅，-- 之后原样传给 claude
+xx DeepSeek -s --model deepseek-v4-pro --subagent-model deepseek-flash   # 本次覆盖模型（不落盘）
+xx DeepSeek --check                                                      # 只校验配置名（成功退出码 0）
+xx -l --json                                                             # 配置清单 JSON（只有元数据，不含密钥）
 xx --help          # 全部参数
 ```
 

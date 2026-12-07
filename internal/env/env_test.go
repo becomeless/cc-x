@@ -40,8 +40,8 @@ func TestEffortArgs(t *testing.T) {
 	}{
 		{map[string]string{"CLAUDE_CODE_EFFORT_LEVEL": "max"}, []string{"--effort", "max"}},
 		{map[string]string{"CLAUDE_CODE_EFFORT_LEVEL": "  high  "}, []string{"--effort", "high"}}, // trim
-		{map[string]string{"CLAUDE_CODE_EFFORT_LEVEL": "auto"}, nil},                            // auto=模型默认，不传参
-		{map[string]string{"CLAUDE_CODE_EFFORT_LEVEL": "  "}, nil},                              // 留空=不设
+		{map[string]string{"CLAUDE_CODE_EFFORT_LEVEL": "auto"}, nil},                              // auto=模型默认，不传参
+		{map[string]string{"CLAUDE_CODE_EFFORT_LEVEL": "  "}, nil},                                // 留空=不设
 		{map[string]string{}, nil},
 	}
 	for _, c := range cases {
@@ -65,5 +65,58 @@ func TestApplyManaged(t *testing.T) {
 	}
 	if _, ok := os.LookupEnv("ANTHROPIC_AUTH_TOKEN"); ok {
 		t.Fatalf("AUTH_TOKEN 应被清除")
+	}
+}
+
+func TestApplyModelOverride(t *testing.T) {
+	keys := append([]string{"CLAUDE_CODE_SUBAGENT_MODEL"}, tierModelKeys...)
+	reset := func() {
+		for _, k := range keys {
+			t.Setenv(k, "orig") // 注册还原；随后各用例自行改值
+		}
+	}
+
+	reset()
+	ApplyModelOverride("m1", "")
+	for _, k := range keys {
+		if os.Getenv(k) != "m1" {
+			t.Fatalf("-model 应覆盖四档位与子代理：%s=%q", k, os.Getenv(k))
+		}
+	}
+
+	reset()
+	ApplyModelOverride("", "sub")
+	if os.Getenv("ANTHROPIC_DEFAULT_HAIKU_MODEL") != "sub" || os.Getenv("CLAUDE_CODE_SUBAGENT_MODEL") != "sub" {
+		t.Fatalf("-subagent-model 应换 haiku 档和子代理")
+	}
+	for _, k := range []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"} {
+		if os.Getenv(k) != "orig" {
+			t.Fatalf("-subagent-model 不应动主会话档位：%s=%q", k, os.Getenv(k))
+		}
+	}
+
+	reset()
+	ApplyModelOverride("main", "sub")
+	if os.Getenv("ANTHROPIC_DEFAULT_OPUS_MODEL") != "main" || os.Getenv("ANTHROPIC_DEFAULT_HAIKU_MODEL") != "sub" || os.Getenv("CLAUDE_CODE_SUBAGENT_MODEL") != "sub" {
+		t.Fatalf("两者都给：主档位用 model，haiku 与子代理用 subagent")
+	}
+
+	reset()
+	ApplyModelOverride("  ", "")
+	if os.Getenv("ANTHROPIC_DEFAULT_OPUS_MODEL") != "orig" {
+		t.Fatalf("空白值应视为未给")
+	}
+}
+
+func TestResolveEffortArgs(t *testing.T) {
+	p := config.Provider{Name: "x", Env: map[string]string{"CLAUDE_CODE_EFFORT_LEVEL": "max"}}
+	if got := ResolveEffortArgs(p, ""); !reflect.DeepEqual(got, []string{"--effort", "max"}) {
+		t.Fatalf("无覆盖应沿用配置：%v", got)
+	}
+	if got := ResolveEffortArgs(p, "low"); !reflect.DeepEqual(got, []string{"--effort", "low"}) {
+		t.Fatalf("显式覆盖应优先：%v", got)
+	}
+	if got := ResolveEffortArgs(p, "auto"); got != nil {
+		t.Fatalf("auto 不应传参：%v", got)
 	}
 }

@@ -14,6 +14,7 @@ import { getProviderState, loadStore, peekStoreLang, resolveStorePaths, StoreErr
 import { loadPresets } from './config/presets.js';
 import { setDefault } from './env/default.js';
 import { providerDisplayName, resolveLang, setLang, T } from './i18n/index.js';
+import { buildListEntries } from './listjson.js';
 import { currentTerminalLine } from './runtime-info.js';
 import { openMenu, profileRows } from './ui/menus.js';
 import { runUpdate } from './update/update.js';
@@ -27,6 +28,14 @@ type Lang = 'zh' | 'en';
 interface GlobalOpts {
   session?: boolean;
   list?: boolean;
+  json?: boolean;
+  quiet?: boolean;
+  check?: boolean;
+  model?: string;
+  subagentModel?: string;
+  effort?: string;
+  /** `--` 之后的参数，原样传给 claude（在 main() 里先于 commander 拆出）。 */
+  passthrough?: string[];
   storeDir?: string;
   defaultScope: DefaultScope;
   lang?: Lang;
@@ -42,10 +51,16 @@ function peekArg(argv: string[], name: string): string | undefined {
   return undefined;
 }
 
+const VALID_EFFORTS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'];
+
 function main(): void {
   // help/version 在 commander parse 时就打印，故须**在建命令前**定好语言：
   // --lang > providers.json 的 lang（只读探测，不生成文件）> 环境 > 默认 zh。
-  const argv = process.argv;
+  // `--` 之后全部原样传给 claude，不交给 commander（否则无名字时第一个词会被当成配置名）。
+  const fullArgv = process.argv;
+  const dd = fullArgv.indexOf('--', 2);
+  const argv = dd === -1 ? fullArgv : fullArgv.slice(0, dd);
+  const passthrough = dd === -1 ? [] : fullArgv.slice(dd + 1);
   const earlyLang = peekArg(argv, '--lang');
   const lang = earlyLang === 'en' ? 'en' : earlyLang === 'zh' ? 'zh' : undefined;
   const storeLang = peekStoreLang(resolveStorePaths(peekArg(argv, '--store-dir')));
@@ -60,6 +75,12 @@ function main(): void {
     .argument('[name]', T('cli.arg.name'))
     .option('-s, --session', T('cli.opt.session'))
     .option('-l, --list', T('cli.opt.list'))
+    .option('--json', T('cli.opt.json'))
+    .option('-q, --quiet', T('cli.opt.quiet'))
+    .option('--model <name>', T('cli.opt.model'))
+    .option('--subagent-model <name>', T('cli.opt.subagentModel'))
+    .addOption(new Option('--effort <level>', T('cli.opt.effort')).choices(VALID_EFFORTS))
+    .option('--check', T('cli.opt.check'))
     .option('--store-dir <dir>', T('cli.opt.storeDir'))
     .addOption(
       // [P1] 严格校验：拼错（如 proces）直接报错退出，不静默回退到危险的持久化路径。
@@ -75,10 +96,10 @@ function main(): void {
 
   program
     .action(async (name: string | undefined, raw: GlobalOpts) => {
-      await dispatch(name, normalizeOpts(raw));
+      await dispatch(name, { ...normalizeOpts(raw), passthrough });
     });
 
-  void program.parseAsync();
+  void program.parseAsync(argv);
 }
 
 function normalizeOpts(raw: GlobalOpts): GlobalOpts {
@@ -89,6 +110,12 @@ function normalizeOpts(raw: GlobalOpts): GlobalOpts {
 
 /** 按参数把请求分派到对应路径。 */
 async function dispatch(name: string | undefined, opts: GlobalOpts): Promise<void> {
+  const bad = validateLaunchOpts(opts);
+  if (bad) {
+    console.error(`  ${bad}`);
+    process.exitCode = 1;
+    return;
+  }
   const paths = resolveStorePaths(opts.storeDir);
   let store: Store;
   try {
@@ -112,8 +139,19 @@ async function dispatch(name: string | undefined, opts: GlobalOpts): Promise<voi
   setLang(resolveLang(opts.lang, store.lang));
 
   if (opts.list) {
-    runList(store);
+    if (opts.json) console.log(JSON.stringify(buildListEntries(store), null, 2));
+    else runList(store);
     return;
+  }
+  // 非交互：-s / --check 不给名字时用默认配置（store.current），不再弹菜单
+  if (!name && (opts.session || opts.check)) {
+    const cur = store.providers.find((p) => p.name === store.current);
+    if (!cur) {
+      console.error(`  ${T('error.notFound', store.current)}`);
+      process.exitCode = 1;
+      return;
+    }
+    name = cur.name;
   }
   if (name) {
     const target = findProviderForCli(store, name);
@@ -124,8 +162,16 @@ async function dispatch(name: string | undefined, opts: GlobalOpts): Promise<voi
       process.exitCode = 1;
       return;
     }
-    if (opts.session) launchSession(target);
-    else runDefault(paths, store, target, opts.defaultScope);
+    if (opts.check) return; // 配置存在即成功；不启动、不写盘、不输出
+    if (opts.session) {
+      launchSession(target, {
+        quiet: opts.quiet,
+        model: opts.model,
+        subagentModel: opts.subagentModel,
+        effort: opts.effort,
+        passthrough: opts.passthrough,
+      });
+    } else runDefault(paths, store, target, opts.defaultScope);
     return;
   }
   await openMenu(paths, store, opts.defaultScope, pkg.version, loadPresets(opts.storeDir));
@@ -133,6 +179,20 @@ async function dispatch(name: string | undefined, opts: GlobalOpts): Promise<voi
 
 function findProviderForCli(store: Store, name: string): Provider | undefined {
   return store.providers.find((p) => p.name === name) ?? store.providers.find((p) => providerDisplayName(p) === name);
+}
+
+/** 选项组合校验（对齐 Go 版 parseArgs）。返回错误文案，合法返回 undefined。 */
+function validateLaunchOpts(o: GlobalOpts): string | undefined {
+  // 与 Go 版一致：--model= / --subagent-model= / --effort= 给了空值是错误，不当作没给
+  for (const [flag, v] of [['--model', o.model], ['--subagent-model', o.subagentModel], ['--effort', o.effort]] as const) {
+    if (v !== undefined && v.trim() === '') return `${flag} requires a value`;
+  }
+  if (!o.session && (o.model || o.subagentModel || o.effort || o.quiet || (o.passthrough?.length ?? 0) > 0)) {
+    return '--model/--subagent-model/--effort/--quiet/-- only work with -s (session launch)';
+  }
+  if (o.json && !o.list) return '--json only works with -l';
+  if (o.check && (o.session || o.list)) return '--check cannot be combined with -s or -l';
+  return undefined;
 }
 
 /** `--list`：列出所有配置及状态。官方档显示名走 i18n（评审①），其余原样。 */

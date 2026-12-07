@@ -56,3 +56,43 @@ func ApplyManaged(p config.Provider) {
 		}
 	}
 }
+
+// tierModelKeys 是四个模型档位变量（opus/sonnet/haiku/fable → 供应商真实模型名的映射）。
+var tierModelKeys = []string{
+	"ANTHROPIC_DEFAULT_OPUS_MODEL",
+	"ANTHROPIC_DEFAULT_SONNET_MODEL",
+	"ANTHROPIC_DEFAULT_HAIKU_MODEL",
+	"ANTHROPIC_DEFAULT_FABLE_MODEL",
+}
+
+// ApplyModelOverride 在 ApplyManaged 之后调用（本次启用的临时覆盖，不落盘）：
+//   - model 非空：四个档位和子代理（CLAUDE_CODE_SUBAGENT_MODEL）都换成它——「整个会话都走这个模型」；
+//   - subagent 非空：只把子代理和 haiku 档换成它，主会话模型不动。用于「主模型推理强但不会看图，子代理要看图」。
+//
+// 两者都给时，先套 model 再套 subagent（subagent 覆盖子代理与 haiku 档）。只动受管键里已有的变量，不新增键。
+func ApplyModelOverride(model, subagent string) {
+	if m := strings.TrimSpace(model); m != "" {
+		for _, k := range tierModelKeys {
+			_ = os.Setenv(k, m)
+		}
+		_ = os.Setenv("CLAUDE_CODE_SUBAGENT_MODEL", m)
+	}
+	if s := strings.TrimSpace(subagent); s != "" {
+		_ = os.Setenv("ANTHROPIC_DEFAULT_HAIKU_MODEL", s)
+		_ = os.Setenv("CLAUDE_CODE_SUBAGENT_MODEL", s)
+	}
+}
+
+// ResolveEffortArgs 返回启动 claude 时的 effort 参数：显式覆盖（--effort）优先于配置里的档位。
+// override 为空 → 退回 EffortArgs(p)；override 为 "auto" → 不传（用模型默认）。
+func ResolveEffortArgs(p config.Provider, override string) []string {
+	o := strings.TrimSpace(override)
+	switch o {
+	case "":
+		return EffortArgs(p)
+	case "auto":
+		return nil
+	default:
+		return []string{"--effort", o}
+	}
+}

@@ -145,6 +145,12 @@ xx DeepSeek -s     # use this session, launch Claude now (--session)
 xx -l              # list all profiles and state (--list)
 xx update          # check and update to the latest version
 xx --help          # all options
+
+# For scripts / automation (use with -s; no profile name = the default profile)
+xx DeepSeek -s -q --effort low -- -p "reply ok" --output-format json   # -q: no banner; everything after -- goes to claude as-is
+xx DeepSeek -s --model deepseek-v4-pro --subagent-model deepseek-flash # override models for this run only (not persisted)
+xx DeepSeek --check                                                    # only check the profile exists (exit 0)
+xx -l --json                                                           # profile listing as JSON (metadata only, never keys)
 ```
 
 ---

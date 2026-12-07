@@ -1,5 +1,11 @@
 # 更新日志
 
+## v0.4.33 — 2026-12-06
+
+- 新增（Go 版与 npm 版同步）：`xx -s` 的非交互扩展，给脚本和自动化用——`-q/--quiet` 不打启动横幅（stdout 只剩 claude 的输出，便于捕获 `claude -p` 的 JSON）、`--model <名>` 四档位与子代理都换成该模型（仅本次，不落盘）、`--subagent-model <名>` 只换子代理与 haiku 档、`--effort <档>` 覆盖配置里的 effort（`auto` 不传参）、`-- <参数>` 之后原样传给 claude；`-s` / `--check` 不给名字时用默认配置，不再弹菜单；`--check` 只校验配置名（不启动、不写盘）；`-l --json` 输出配置清单 JSON（只有元数据，**绝不含密钥**，只给「是否有 key」的布尔，`host` 不含 userinfo/路径/查询串）。
+- 安全：Windows 上 claude 是 `.cmd/.bat`（npm 安装）时，经 cmd.exe 启动的透传参数含 `% " ^ & | < >` 或换行会直接拒绝（fail-closed）。否则 cmd.exe 会二次解析：`&` `|` 被当成命令分隔、`%VAR%` 被展开成环境里刚套好的 API key。原生 `claude.exe` 与 Unix 不经 cmd.exe，不受影响。npm 版只在 `.cmd/.bat` 时才经 shell 启动，原生 `claude.exe` 直接 spawn。
+- 修复：`xx -s --model -- <参数>` 里 `--` 不再被当成 `--model` 的值；`--model=` / `--effort=` 给空值在两个版本里都报错。
+
 ## v0.4.32 — 2026-08-27
 
 - 修复：阿里百炼「获取模型列表」HTTP 404——Anthropic 兼容端点（`token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic` / `dashscope.aliyuncs.com/apps/anthropic`）未实现 `GET /v1/models`，缺省推导 `{base}/v1/models` 报 404；预设新增 `models_api_map` 显式指向同宿主 OpenAI 风格 `compatible-mode/v1/models`（Token Plan / 按量付费各自端点）（Go / TypeScript 双版本对齐）
