@@ -1,5 +1,11 @@
 # 更新日志
 
+## v0.4.34 — 2026-12-06
+
+- 修复（Go 版，对齐 npm 版）：`--model` / `--subagent-model` / `--effort` 分开传空值（如 `--model ""`）现在报错；之前只有 `--model=` 形式报错，Go 版会静默按配置启动。
+- 修复（Go 版，对齐 npm 版）：`xx -l --json` 不再把 `& < >` 转义成 unicode 形式（`&`），与 npm 版输出逐字节一致。
+- 注释：更正 `ApplyModelOverride` 的说明（`--model` 无条件设置四个档位和子代理）。
+
 ## v0.4.33 — 2026-12-06
 
 - 新增（Go 版与 npm 版同步）：`xx -s` 的非交互扩展，给脚本和自动化用——`-q/--quiet` 不打启动横幅（stdout 只剩 claude 的输出，便于捕获 `claude -p` 的 JSON）、`--model <名>` 四档位与子代理都换成该模型（仅本次，不落盘）、`--subagent-model <名>` 只换子代理与 haiku 档、`--effort <档>` 覆盖配置里的 effort（`auto` 不传参）、`-- <参数>` 之后原样传给 claude；`-s` / `--check` 不给名字时用默认配置，不再弹菜单；`--check` 只校验配置名（不启动、不写盘）；`-l --json` 输出配置清单 JSON（只有元数据，**绝不含密钥**，只给「是否有 key」的布尔，`host` 不含 userinfo/路径/查询串）。
