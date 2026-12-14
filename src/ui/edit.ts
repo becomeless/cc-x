@@ -24,6 +24,7 @@ import type { Preset } from '../config/types.js';
 import { T } from '../i18n/index.js';
 import { displayWidth, padDisplay } from '../utils/display.js';
 import { pickAuth, pickBaseUrl, pickDisableTraffic, pickEffort, pickProvider, pickProviderUrl } from './pickers.js';
+import { applyPresetModels, presetConflicts, type PresetField } from './presetmerge.js';
 import { selectMenu } from './select.js';
 import { readText, readValue } from './text.js';
 
@@ -248,11 +249,10 @@ export async function editForm(prov: Provider, store: Store, catalog: Preset[], 
           W.name = pp.name;
           W.auth = pp.auth;
           W.base = await pickProviderUrl(pp, W.base);
-          if (pp.models.opus) W.opus = pp.models.opus;
-          if (pp.models.sonnet) W.sonnet = pp.models.sonnet;
-          if (pp.models.haiku) W.haiku = pp.models.haiku;
-          if (pp.models.fable) W.fable = pp.models.fable;
-          if (pp.effort) W.effort = pp.effort;
+          // 已填的模型/effort 和预设不同时先问，默认保留（改选供应商常被当成「改名」用，不能静默换模型）
+          const cs = presetConflicts(W, pp);
+          const overwrite = cs.length > 0 ? await askPresetOverwrite(pp.name, cs) : false;
+          applyPresetModels(W, pp, overwrite);
           if (pp.env && Object.prototype.hasOwnProperty.call(pp.env, 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC')) {
             W.disableTraffic = pp.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? '';
           }
@@ -367,4 +367,11 @@ export async function editForm(prov: Provider, store: Store, catalog: Preset[], 
         break; // sep
     }
   }
+}
+
+/** 列出预设会改掉的字段，问保留还是换成预设；Esc/q = 保留。 */
+async function askPresetOverwrite(name: string, cs: PresetField[]): Promise<boolean> {
+  const status = cs.map((f) => `  ${T(`edit.field.${f.key}`).trim()}: ${f.cur} -> ${f.want}`).join('\n');
+  const sel = await selectMenu({ title: T('edit.presetConflictTitle', name), items: [T('edit.presetKeep'), T('edit.presetReplace')], start: 0, hint: T('pick.hint'), status, noNumber: true });
+  return sel === 1;
 }

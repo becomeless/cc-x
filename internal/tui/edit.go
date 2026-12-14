@@ -311,21 +311,12 @@ func EditForm(t *Terminal, prov *config.Provider, store *config.Store, catalog [
 				w.name = pp.Name
 				w.auth = pp.Auth
 				w.base = PickProviderURL(t, pp, w.base)
-				if pp.Models.Opus != "" {
-					w.opus = pp.Models.Opus
+				// 已填的模型/effort 和预设不同时先问，默认保留（改选供应商常被当成「改名」用，不能静默换模型）
+				overwrite := false
+				if cs := presetConflicts(w, *pp); len(cs) > 0 {
+					overwrite = askPresetOverwrite(t, pp.Name, cs)
 				}
-				if pp.Models.Sonnet != "" {
-					w.sonnet = pp.Models.Sonnet
-				}
-				if pp.Models.Haiku != "" {
-					w.haiku = pp.Models.Haiku
-				}
-				if pp.Models.Fable != "" {
-					w.fable = pp.Models.Fable
-				}
-				if pp.Effort != "" {
-					w.effort = pp.Effort
-				}
+				applyPresetModels(&w, *pp, overwrite)
 				if val, ok := pp.Env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]; ok {
 					w.disableTraffic = val
 				}
@@ -413,4 +404,15 @@ func EditForm(t *Terminal, prov *config.Provider, store *config.Store, catalog [
 			return false
 		}
 	}
+}
+
+// askPresetOverwrite 列出预设会改掉的字段，问保留还是换成预设；Esc/q = 保留。
+func askPresetOverwrite(t *Terminal, name string, cs []presetField) bool {
+	lines := make([]string, 0, len(cs))
+	for _, f := range cs {
+		lines = append(lines, "  "+strings.TrimSpace(i18n.T("edit.field."+f.key))+": "+f.cur+" -> "+f.want)
+	}
+	items := []string{i18n.T("edit.presetKeep"), i18n.T("edit.presetReplace")}
+	sel := SelectMenu(t, SelectOptions{Title: i18n.T("edit.presetConflictTitle", name), Items: items, Start: 0, Hint: i18n.T("pick.hint"), Status: strings.Join(lines, "\n"), NoNumber: true})
+	return sel == 1
 }

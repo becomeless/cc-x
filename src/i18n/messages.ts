@@ -151,6 +151,9 @@ export const messages: Record<string, Msg> = {
   'edit.save': { zh: '保存并返回', en: 'Save & back' },
   'edit.discard': { zh: '放弃修改', en: 'Discard' },
   'edit.nameEmpty': { zh: '还没选供应商（或自定义名称），未保存。', en: 'No provider/name chosen yet; not saved.' },
+  'edit.presetConflictTitle': { zh: '预设「{0}」的模型与当前已填的不同，要换吗？', en: 'Preset "{0}" has different models than this profile. Replace them?' },
+  'edit.presetKeep': { zh: '保留当前的模型和思考档（推荐）', en: 'Keep current models and effort (recommended)' },
+  'edit.presetReplace': { zh: '换成预设的', en: 'Replace with preset values' },
   'edit.customName': { zh: '自定义供应商名称（回车=不改）: ', en: 'Custom provider name (Enter=keep): ' },
   'edit.noteInput': { zh: '备注（回车=不改，- =清空）: ', en: 'Note (Enter=keep, "-" clear): ' },
 
