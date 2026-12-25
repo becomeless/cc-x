@@ -3,7 +3,7 @@
  * 断言全部走逐字节 Buffer 比对（readFileSync 不带 encoding）。
  */
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -112,7 +112,8 @@ test('markOnboardingDone 符号链接本体不被替换', { skip: process.platfo
   symlinkSync(target, link);
   assert.equal(markOnboardingDoneIn(link), undefined);
   assert.equal(readFileSync(target).toString(), '{"hasCompletedOnboarding":true}');
-  assert.equal(statSync(link).isSymbolicLink(), true, '符号链接本体被替换成了普通文件');
+  // 必须用 lstat：stat 会跟随链接看目标文件，在 POSIX 上永远是 false（该用例在 win32 跳过，此前没暴露）
+  assert.equal(lstatSync(link).isSymbolicLink(), true, '符号链接本体被替换成了普通文件');
 });
 
 // POSIX 上原子替换可以覆盖只读目标（rename 取决于父目录权限），所以「只读文件应报错」的断言
