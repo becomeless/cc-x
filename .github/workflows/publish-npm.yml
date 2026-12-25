@@ -5,15 +5,16 @@
 #   Repository:            cc-x
 #   Workflow filename:     publish-npm.yml
 #   Environment:           （留空）
-# 用法：发版时先在 package.json 升版本号并推送到 main，再创建并推送 tag
-#   git tag -a v0.4.36 -m "ccx npm v0.4.36" && git push origin v0.4.36
+# 用法：发版时先在 package.json 升版本号并推送到 main，再创建并推送 npm-v<版本> tag
+#   git tag -a npm-v0.4.36 -m "ccx npm v0.4.36" && git push origin npm-v0.4.36
+# 用 npm-v* 前缀是为了不和 Go 原生版的 v* tag（GitHub Release 用）互相触发。
 # tag 版本必须与 package.json 一致，否则 npm publish 会因版本已存在而失败。
 name: Publish npm
 
 on:
   push:
     tags:
-      - 'v*'
+      - 'npm-v*'
 
 permissions:
   contents: read
@@ -38,7 +39,7 @@ jobs:
       # 防呆：tag 与 package.json 版本不一致就别发
       - name: Check tag matches package.json
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
+          TAG="${GITHUB_REF_NAME#npm-v}"
           PKG="$(node -p "require('./package.json').version")"
           echo "tag=$TAG package.json=$PKG"
           test "$TAG" = "$PKG"

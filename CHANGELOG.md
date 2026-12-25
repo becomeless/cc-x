@@ -1,5 +1,9 @@
 # 更新日志
 
+## v0.4.36 — 2026-12-25
+
+- 构建：新增 GitHub Actions 可信发布（OIDC）工作流 `.github/workflows/publish-npm.yml`，推送 `npm-v<版本>` tag 即发布 npm 版（不再依赖长期 npm 令牌）；本版无功能改动，用于验证可信发布配置。
+
 ## v0.4.35 — 2026-12-14
 
 - 修复：编辑表单里改选「供应商」不再静默覆盖已填的模型和 effort。之前选同一个供应商（常被当成改名用）会把四个档位换成预设模型（如 DeepSeek 全 `deepseek-flash` 被换成 `deepseek-v4-pro` / `deepseek-v4-flash`）且不提示；现在已填值与预设不同时先列出差异，问「保留当前（推荐）/ 换成预设」，Esc = 保留；空字段照旧直接用预设填（Go / TypeScript 双版本对齐）。
