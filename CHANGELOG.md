@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布
+
+- **不兼容改动**（Go / TypeScript 双版本对齐）：`xx <配置> -s --model` / `--subagent-model` 的取值由「模型名」改为「档位名」，只接受 `opus|sonnet|haiku|fable`（忽略大小写和首尾空白）。**以前传模型名的用法现在会报错退出、不启动 claude**（如 `--model deepseek-v4-pro`、`--model claude-opus-5-6`）。原则：命令行只选用哪个档位，绝不改档位对应的模型——每档用什么模型在配置里改（`xx` → 编辑）；官方账号和第三方配置行为一致。
+  - `--model <档位>`：不再设置任何环境变量，改为启动时传 `claude --model <档位>`（做法同 `--effort`，排在 `--` 之后的透传参数前面，透传的同名参数仍然优先）。四个 `ANTHROPIC_DEFAULT_*_MODEL` 原样来自配置。
+  - `--subagent-model <档位>`：只把本次进程的 `CLAUDE_CODE_SUBAGENT_MODEL` 设成该档位名，不再改 haiku 档。
+  - 修复的后果：此前 `--model <模型名>` 会把四个 `ANTHROPIC_DEFAULT_*_MODEL` 和子代理全改成同一个模型；官方账号下 Fable 档被改成 Opus 后，Claude Code 报 `Your model policy only allows Fable` 并停住。
+  - 两个参数都不填时行为不变；缺值、空值、`--` 分隔、必须配合 `-s` 等检查照旧。受管键仍是 9 个，不写任何 Claude Code 配置文件，`providers.json` 格式不变。
+  - 报错文案中英两版（随界面语言）；Go 版 `--help` 的说明列统一对齐。
+- 测试：两版各补档位合法性 / 模型名报错 / 选档后四个 `ANTHROPIC_DEFAULT_*_MODEL` 与配置一致 / 子代理只动一个变量 / 启动参数顺序的用例；npm 版新增 `src/cli.test.ts`（子进程跑 CLI 的端到端用例）。
+
 ## v0.4.36 — 2026-12-25
 
 - 构建：新增 GitHub Actions 可信发布（OIDC）工作流 `.github/workflows/publish-npm.yml`，推送 `npm-v<版本>` tag 即发布 npm 版（不再依赖长期 npm 令牌）；本版无功能改动，用于验证可信发布配置。

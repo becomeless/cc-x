@@ -4,6 +4,7 @@
  * 1) 对 9 个受管键：有值 set，没值 delete（只动这 9 个）。effort 不在其中，改走 --effort 启动参数
  *    （见 effortArgs）——官方机制下 CLAUDE_CODE_EFFORT_LEVEL 环境变量优先于 /effort，注入会锁死
  *    会话内切换；--effort 是官方「会话级默认、不持久、可被 /effort 覆盖」的渠道。
+ *    选档同理：--model <档> 也是启动参数（见 modelArgs），不改四个档位对应的模型。
  * 2) 找到 claude（which；Windows 上是 claude.cmd，评审②）。
  * 3) spawn 且 stdio:inherit —— 子进程继承真实控制台句柄，天然没有现版 PowerShell 的
  *    「stdin 被包成管道 → claude 误判非交互」问题。
@@ -24,31 +25,54 @@ export function applyManagedEnv(p: Provider): void {
   }
 }
 
-/** 四个模型档位变量（opus/sonnet/haiku/fable → 供应商真实模型名的映射）。 */
-const TIER_MODEL_KEYS = [
-  'ANTHROPIC_DEFAULT_OPUS_MODEL',
-  'ANTHROPIC_DEFAULT_SONNET_MODEL',
-  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-  'ANTHROPIC_DEFAULT_FABLE_MODEL',
-] as const;
+/** 四个模型档位（Claude Code 的档位别名）。--model / --subagent-model 只接受这四个。 */
+export const MODEL_TIERS = ['opus', 'sonnet', 'haiku', 'fable'] as const;
+export type ModelTier = (typeof MODEL_TIERS)[number];
+
+// 档位名的规范化只按 ASCII 处理：空白只认 " \t\n\v\f\r"，大小写只折叠 A-Z。不做 Unicode 处理是为了与 Go 版
+// env.NormalizeTier 逐字一致——JS 的 trim()/toLowerCase() 与 Go 的 TrimSpace/ToLower 对非 ASCII 字符的规则并不相同。
+const TIER_SPACE = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
+const ASCII_UPPER = /[A-Z]/g;
 
 /**
- * 在 applyManagedEnv 之后调用（本次启用的临时覆盖，不落盘）：
- * - model 非空：四个档位和子代理（CLAUDE_CODE_SUBAGENT_MODEL）都换成它——「整个会话都走这个模型」；
- * - subagent 非空：只把子代理和 haiku 档换成它，主会话模型不动（主模型不会看图、子代理要看图的场合）。
- * 两者都给时先套 model 再套 subagent。对齐 Go 版 env.ApplyModelOverride。
+ * 把命令行给的档位名规范化：去首尾空白、忽略大小写。不是四个档位之一（如完整模型名）返回 undefined。
+ * 对齐 Go 版 env.NormalizeTier。
  */
-export function applyModelOverride(model?: string, subagent?: string): void {
-  const m = (model ?? '').trim();
-  if (m !== '') {
-    for (const k of TIER_MODEL_KEYS) process.env[k] = m;
-    process.env.CLAUDE_CODE_SUBAGENT_MODEL = m;
-  }
-  const s = (subagent ?? '').trim();
-  if (s !== '') {
-    process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL = s;
-    process.env.CLAUDE_CODE_SUBAGENT_MODEL = s;
-  }
+export function normalizeTier(v: string | undefined): ModelTier | undefined {
+  if (v === undefined) return undefined;
+  const t = v.replace(TIER_SPACE, '').replace(ASCII_UPPER, (c) => c.toLowerCase());
+  return (MODEL_TIERS as readonly string[]).includes(t) ? (t as ModelTier) : undefined;
+}
+
+/**
+ * 启动 claude 时的档位参数（--model <档>），没选档返回空数组。对齐 Go 版 env.ModelArgs。
+ *
+ * 为什么走启动参数、不设置环境变量：命令行只选用哪个档位，不改档位对应的模型。四个
+ * ANTHROPIC_DEFAULT_*_MODEL 原样来自配置（官方账号下映射表为空，就是 Claude Code 自己的默认），
+ * claude 拿 --model <档> 去查这张表——官方与第三方行为一致。（以前 --model <模型名> 会把四个档位和
+ * 子代理全改成同一个模型：官方账号下 Fable 档被改掉后，Claude Code 报 "Your model policy only allows
+ * Fable" 并停住。）
+ */
+export function modelArgs(tier?: ModelTier): string[] {
+  return tier ? ['--model', tier] : [];
+}
+
+/**
+ * --subagent-model：在 applyManagedEnv 之后调用（本次启用的临时覆盖，不落盘）。只把子代理变量
+ * CLAUDE_CODE_SUBAGENT_MODEL 设成档位名，Claude Code 按配置的档位映射解析它；四个档位变量不动。
+ * 对齐 Go 版 env.ApplySubagentTier。
+ */
+export function applySubagentTier(tier?: ModelTier): void {
+  if (tier) process.env.CLAUDE_CODE_SUBAGENT_MODEL = tier;
+}
+
+/**
+ * 启动 claude 的完整参数：xx 自己加的（--effort、--model <档>）在前，用户透传（-- 之后）在后。
+ * 用户显式传的参数优先：透传里的 --model / --effort 排在后面。
+ * 对齐 Go 版 sessionArgs。
+ */
+export function launchArgs(p: Provider, opts: SessionOptions = {}): string[] {
+  return [...effortArgs(p, opts.effort), ...modelArgs(opts.model), ...(opts.passthrough ?? [])];
 }
 
 /**
@@ -65,10 +89,10 @@ export function effortArgs(p: Provider, override?: string): string[] {
 
 /** 本次启用的非交互扩展（给脚本/自动化用），对齐 Go 版 launchSession 的 options。 */
 export interface SessionOptions {
-  /** --model：四档位 + 子代理都换成它。 */
-  model?: string;
-  /** --subagent-model：只换子代理与 haiku 档。 */
-  subagentModel?: string;
+  /** --model：本次用哪个档位（已规范化；只选档，不改档位对应的模型）。 */
+  model?: ModelTier;
+  /** --subagent-model：子代理用哪个档位（已规范化）。 */
+  subagentModel?: ModelTier;
   /** --effort：覆盖配置里的 effort。 */
   effort?: string;
   /** `--` 之后的参数，原样传给 claude。 */
@@ -115,11 +139,11 @@ export interface LaunchResult {
  */
 export function sessionLaunch(p: Provider, claudePath?: string, opts: SessionOptions = {}): LaunchResult {
   applyManagedEnv(p);
-  applyModelOverride(opts.model, opts.subagentModel);
+  applySubagentTier(opts.subagentModel);
   const bin = claudePath ?? resolveClaude();
   if (!bin) return { claudeMissing: true, status: null };
 
-  const args = [...effortArgs(p, opts.effort), ...(opts.passthrough ?? [])];
+  const args = launchArgs(p, opts);
   // Windows 上只有 .cmd/.bat 包装才必须经 cmd.exe（Node 的 EINVAL 防护）；原生 claude.exe 直接 spawn，
   // 参数原样传递，不经 shell 二次解析。Unix：直接 exec 解析后的真实路径。
   const needShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);

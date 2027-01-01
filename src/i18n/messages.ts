@@ -33,8 +33,8 @@ export const messages: Record<string, Msg> = {
   'cli.opt.lang': { zh: '本次界面语言：zh / en', en: 'UI language for this run: zh / en' },
   'cli.opt.json': { zh: '与 -l 同用：输出 JSON 清单（只含元数据，不含密钥）', en: 'with -l: print a JSON listing (metadata only, never keys)' },
   'cli.opt.quiet': { zh: '-s 下不打印启动横幅（stdout 只剩 claude 的输出，便于脚本捕获）', en: "with -s: no launch banner (stdout carries only claude's output)" },
-  'cli.opt.model': { zh: '-s 下：四个档位和子代理都换成该模型名（仅本次）', en: 'with -s: override all model tiers and subagent with this model (this run only)' },
-  'cli.opt.subagentModel': { zh: '-s 下：只把子代理和 haiku 档换成该模型名', en: 'with -s: override only the subagent and haiku tier' },
+  'cli.opt.model': { zh: '-s 下：本次用哪个档位 opus|sonnet|haiku|fable（只选档，不改档位对应的模型；每档的模型在配置里改）', en: "with -s: tier for this run, opus|sonnet|haiku|fable (picks a tier only, never changes a tier's model; change those in the profile)" },
+  'cli.opt.subagentModel': { zh: '-s 下：子代理用哪个档位 opus|sonnet|haiku|fable（只设 CLAUDE_CODE_SUBAGENT_MODEL，不动 haiku 档）', en: 'with -s: tier for subagents, opus|sonnet|haiku|fable (sets CLAUDE_CODE_SUBAGENT_MODEL only; haiku tier untouched)' },
   'cli.opt.effort': { zh: '-s 下：覆盖配置里的思考档位 auto|low|medium|high|xhigh|max|ultracode', en: 'with -s: override effort auto|low|medium|high|xhigh|max|ultracode' },
   'cli.opt.check': { zh: '只校验配置名是否存在（省略名字则校验默认配置），不启动', en: 'only check that the profile exists (default profile if no name); do not launch' },
   'cli.opt.passthrough': { zh: '-s 下：-- 之后的参数原样传给 claude', en: 'with -s: everything after -- is passed to claude as-is' },
@@ -202,6 +202,8 @@ export const messages: Record<string, Msg> = {
     en: 'Left untouched to avoid data loss. Fix it and retry; or delete the file to regenerate defaults (loses any saved keys).',
   },
   'error.storeBackupHint': { zh: '修复前先备份：{0}', en: 'Back it up first: {0}' },
+  // {0}=选项名（--model / --subagent-model），{1}=用户填的值。命令行只选用哪个档位，不改档位对应的模型。
+  'error.modelTier': { zh: '{0} 只能填档位名 opus|sonnet|haiku|fable（收到：{1}），不能填模型名。它只选用本次用哪个档位，不改档位对应的模型；每档用什么模型请在配置里改（运行 xx → 编辑）。', en: "{0} takes a tier name only — opus|sonnet|haiku|fable (got: {1}); model names are not accepted. It selects which tier this run uses and never changes a tier's model; to change a tier's model, edit the profile (run xx → Edit)." },
 
   // —— 本次启用（session）——
   'session.noKey': { zh: '⚠ 配置 [{0}] 还没填密钥。', en: '⚠ Profile [{0}] has no key set.' },

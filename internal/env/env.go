@@ -57,29 +57,53 @@ func ApplyManaged(p config.Provider) {
 	}
 }
 
-// tierModelKeys 是四个模型档位变量（opus/sonnet/haiku/fable → 供应商真实模型名的映射）。
-var tierModelKeys = []string{
-	"ANTHROPIC_DEFAULT_OPUS_MODEL",
-	"ANTHROPIC_DEFAULT_SONNET_MODEL",
-	"ANTHROPIC_DEFAULT_HAIKU_MODEL",
-	"ANTHROPIC_DEFAULT_FABLE_MODEL",
+// modelTiers 是四个模型档位名（Claude Code 的档位别名）。--model / --subagent-model 只接受这四个。
+//
+// 命令行只选用哪个档位，绝不改档位对应的模型：档位 → 模型的映射就是配置里的四个
+// ANTHROPIC_DEFAULT_*_MODEL，要换模型去编辑配置。（以前 --model <模型名> 会把四个档位和子代理全改成
+// 同一个模型——官方账号下 Fable 档被改掉后，Claude Code 会报 "Your model policy only allows Fable" 并停住。）
+// 与 knownKeys 同理不导出，避免被外部改动。
+var modelTiers = []string{"opus", "sonnet", "haiku", "fable"}
+
+// tierSpace 是 NormalizeTier 剥离的首尾空白，只认 ASCII 空白；大小写同样只折叠 A-Z。不做 Unicode 处理
+// 是为了与 npm 版 normalizeTier 逐字一致——Go 的 TrimSpace/ToLower 与 JS 的 trim()/toLowerCase()
+// 对非 ASCII 字符的规则并不相同。
+const tierSpace = " \t\n\v\f\r"
+
+// NormalizeTier 把命令行给的档位名规范化：去首尾空白、忽略大小写。不是四个档位之一返回 ok=false。
+func NormalizeTier(v string) (string, bool) {
+	t := strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, strings.Trim(v, tierSpace))
+	for _, tier := range modelTiers {
+		if t == tier {
+			return tier, true
+		}
+	}
+	return "", false
 }
 
-// ApplyModelOverride 在 ApplyManaged 之后调用（本次启用的临时覆盖，不落盘）：
-//   - model 非空：四个档位和子代理（CLAUDE_CODE_SUBAGENT_MODEL）都换成它——「整个会话都走这个模型」；
-//   - subagent 非空：只把子代理和 haiku 档换成它，主会话模型不动。用于「主模型推理强但不会看图，子代理要看图」。
+// ModelArgs 返回启动 claude 时的档位参数（--model <档>），没选档返回 nil。
 //
-// 两者都给时，先套 model 再套 subagent（subagent 覆盖子代理与 haiku 档）。model 会无条件设置四个档位和子代理（都是受管键）；subagent 只设子代理与 haiku 档。
-func ApplyModelOverride(model, subagent string) {
-	if m := strings.TrimSpace(model); m != "" {
-		for _, k := range tierModelKeys {
-			_ = os.Setenv(k, m)
-		}
-		_ = os.Setenv("CLAUDE_CODE_SUBAGENT_MODEL", m)
+// 为什么走启动参数、不设置环境变量：命令行只选用哪个档位，不改档位对应的模型（见 modelTiers）。
+// 四个 ANTHROPIC_DEFAULT_*_MODEL 原样来自配置（官方账号下映射表为空，就是 Claude Code 自己的默认），
+// claude 拿 --model <档> 去查这张表——官方与第三方行为一致。
+// 必须排在用户透传参数（-- 之后）前面：用户显式传的 --model 仍然优先。
+func ModelArgs(tier string) []string {
+	if tier == "" {
+		return nil
 	}
-	if s := strings.TrimSpace(subagent); s != "" {
-		_ = os.Setenv("ANTHROPIC_DEFAULT_HAIKU_MODEL", s)
-		_ = os.Setenv("CLAUDE_CODE_SUBAGENT_MODEL", s)
+	return []string{"--model", tier}
+}
+
+// ApplySubagentTier 在 ApplyManaged 之后调用（本次启用的临时覆盖，不落盘）：只把子代理变量
+// CLAUDE_CODE_SUBAGENT_MODEL 设成档位名，Claude Code 按配置的档位映射解析它。四个档位变量不动。
+func ApplySubagentTier(tier string) {
+	if tier != "" {
+		_ = os.Setenv("CLAUDE_CODE_SUBAGENT_MODEL", tier)
 	}
 }
 

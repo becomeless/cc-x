@@ -129,11 +129,13 @@ xx update          # 检查并更新到最新版本
 
 # 给脚本/自动化用（都配合 -s；不给配置名则用默认配置）
 xx DeepSeek -s -q --effort low -- -p "只回复 ok" --output-format json   # -q 不打横幅，-- 之后原样传给 claude
-xx DeepSeek -s --model deepseek-v4-pro --subagent-model deepseek-flash   # 本次覆盖模型（不落盘）
+xx DeepSeek -s --model opus --subagent-model haiku                       # 本次选用哪个档位（只选档，不改档位对应的模型）
 xx DeepSeek --check                                                      # 只校验配置名（成功退出码 0）
 xx -l --json                                                             # 配置清单 JSON（只有元数据，不含密钥）
 xx --help          # 全部参数
 ```
+
+> `--model` / `--subagent-model` **只填档位名**（`opus|sonnet|haiku|fable`，忽略大小写和首尾空白）；填别的——包括完整模型名——会直接报错、不启动。`--model` 只选用本次用哪个档位：启动时传 `claude --model <档位>`，四个档位对应的模型仍原样来自配置（**要换某档的模型，去配置里改**：`xx` → 编辑）。`--subagent-model` 只把本次的 `CLAUDE_CODE_SUBAGENT_MODEL` 设成该档位名。该档在配置里留空时，用的是 Claude Code 自己的默认模型名，第三方可能不认。`--` 之后自己传的 `--model` 排在后面，仍然优先。
 
 ---
 
@@ -206,11 +208,11 @@ cc-switch 是优秀的全能 GUI；CC-X 走相反的极简路线。
 | sonnet → 模型 | `ANTHROPIC_DEFAULT_SONNET_MODEL` | |
 | haiku → 模型 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | |
 | fable → 模型 | `ANTHROPIC_DEFAULT_FABLE_MODEL` | 最强档（如 Fable 5）；供应商没这档就留空 |
-| 子代理 → 模型 | `CLAUDE_CODE_SUBAGENT_MODEL` | 子代理/agent teams 用模型；**留空=不强制覆盖，未另行指定时继承主模型（Inherit）**。想省钱可填 `haiku`（别名，跟随本配置的 haiku 档）或具体模型名 |
+| 子代理 → 模型 | `CLAUDE_CODE_SUBAGENT_MODEL` | 子代理/agent teams 用模型；**留空=不强制覆盖，未另行指定时继承主模型（Inherit）**。想省钱可填 `haiku`（别名，跟随本配置的 haiku 档）或具体模型名；只换这一次用 `xx <配置> -s --subagent-model <档位>` |
 | effort 思考档 | 启动参数 `--effort`（存储键 `CLAUDE_CODE_EFFORT_LEVEL`） | `low` ~ `max`；`auto`=模型默认；留空=不设。**只作启动默认，会话内 `/effort` 可自由切换**（官方机制下该变量优先于 `/effort`，故不注入环境变量以免锁死）。第三方不一定生效 |
 | 禁用非核心流量 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | `1`=禁用 Claude Code 非核心流量；留空=不设。GLM 预置为 `1` |
 
-> CC-X **刻意不设** `ANTHROPIC_MODEL`。在会话里用 `/model opus|sonnet|haiku|fable` 选档，映射表负责翻译成对应供应商的模型名。
+> CC-X **刻意不设** `ANTHROPIC_MODEL`。在会话里用 `/model opus|sonnet|haiku|fable` 选档，映射表负责翻译成对应供应商的模型名。命令行 `xx <配置> -s --model <档位>` 同理——只选用哪个档位（启动时传 `claude --model <档位>`），映射表不动；每档对应什么模型只在配置里改。
 
 ### 认证字段：AUTH_TOKEN vs API_KEY
 
@@ -257,7 +259,7 @@ cc-switch 是优秀的全能 GUI；CC-X 走相反的极简路线。
 
 API 切换只动这 9 个「受管」环境变量，切换时清掉目标不用的：
 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_DEFAULT_OPUS_MODEL`、`ANTHROPIC_DEFAULT_SONNET_MODEL`、`ANTHROPIC_DEFAULT_HAIKU_MODEL`、`ANTHROPIC_DEFAULT_FABLE_MODEL`、`CLAUDE_CODE_SUBAGENT_MODEL`、`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`。
-effort 思考档是例外：它仍存于配置的 env 表（`CLAUDE_CODE_EFFORT_LEVEL` 键），但注入方式为启动参数 `--effort`，不走环境变量——官方文档明确该变量优先于 `/effort`，注入会锁死会话内切换（见上方表格）。
+effort 思考档是例外：它仍存于配置的 env 表（`CLAUDE_CODE_EFFORT_LEVEL` 键），但注入方式为启动参数 `--effort`，不走环境变量——官方文档明确该变量优先于 `/effort`，注入会锁死会话内切换（见上方表格）。选档也是启动参数：`-s --model <档位>` 传给 claude 的是 `--model <档位>`，这 9 个变量的取值仍只来自配置。
 
 > 💡 需要改 `settings.json`？直接用 Claude Code 的 `/update-config` 说需求（如"允许 npm 命令"），比让外部工具改可靠。
 

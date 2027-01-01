@@ -148,10 +148,12 @@ xx --help          # all options
 
 # For scripts / automation (use with -s; no profile name = the default profile)
 xx DeepSeek -s -q --effort low -- -p "reply ok" --output-format json   # -q: no banner; everything after -- goes to claude as-is
-xx DeepSeek -s --model deepseek-v4-pro --subagent-model deepseek-flash # override models for this run only (not persisted)
+xx DeepSeek -s --model opus --subagent-model haiku                       # pick a tier for this run (tier only; never changes a tier's model)
 xx DeepSeek --check                                                    # only check the profile exists (exit 0)
 xx -l --json                                                           # profile listing as JSON (metadata only, never keys)
 ```
+
+> `--model` / `--subagent-model` **take a tier name only** (`opus|sonnet|haiku|fable`; case and surrounding whitespace are ignored). Anything else — including a full model name — is an error, and nothing is launched. `--model` only selects which tier this run uses: it launches `claude --model <tier>`, and the model behind each tier still comes from the profile (**to change a tier's model, edit the profile**: `xx` → Edit). `--subagent-model` only sets `CLAUDE_CODE_SUBAGENT_MODEL` to that tier name for this run. If that tier is left empty in the profile, Claude Code's own default model name is used, which third parties may not recognize. A `--model` you pass after `--` comes later on the command line and still wins.
 
 ---
 
@@ -230,12 +232,14 @@ Issues / PRs are welcome, but the direction is clear: **make switching steadier,
 | sonnet → model | `ANTHROPIC_DEFAULT_SONNET_MODEL` | |
 | haiku → model | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | |
 | fable → model | `ANTHROPIC_DEFAULT_FABLE_MODEL` | Top tier (e.g. Fable 5); leave empty if the provider has none |
-| subagent → model | `CLAUDE_CODE_SUBAGENT_MODEL` | Model for subagents/agent teams; **empty = do not force an override; inherit the main model when no other model is specified**. To save cost, fill `haiku` (alias, follows this profile's haiku tier) or a concrete model ID |
+| subagent → model | `CLAUDE_CODE_SUBAGENT_MODEL` | Model for subagents/agent teams; **empty = do not force an override; inherit the main model when no other model is specified**. To save cost, fill `haiku` (alias, follows this profile's haiku tier) or a concrete model ID; to switch it for one run only: `xx <profile> -s --subagent-model <tier>` |
 | effort level | launch flag `--effort` (stored under key `CLAUDE_CODE_EFFORT_LEVEL`) | `low`–`max`; `auto` = model default; empty = unset. **Acts as the launch default only — `/effort` can switch freely in-session** (officially this env var outranks `/effort`, so it is not injected as a variable, to avoid locking the session). Third parties may not honor it |
 | Disable nonessential traffic | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | `1` disables nonessential Claude Code traffic; empty = unset. Zhipu GLM defaults to `1` |
 
 > CC-X **deliberately does not set** `ANTHROPIC_MODEL`. Use `/model opus|sonnet|haiku|fable` in-session;
-> the mapping table translates to the provider's real model name.
+> the mapping table translates to the provider's real model name. `xx <profile> -s --model <tier>` is the
+> same idea — it only picks a tier (launching `claude --model <tier>`) and leaves the mapping table alone;
+> which model a tier maps to is changed only in the profile.
 
 ### Auth field: AUTH_TOKEN vs API_KEY
 
@@ -304,6 +308,8 @@ CC-X only touches these 9 "managed" variables (and clears the ones a target prof
 The effort level is the one exception: it is still stored in the profile's env table (key `CLAUDE_CODE_EFFORT_LEVEL`),
 but injected as the `--effort` launch flag rather than an environment variable — the official docs state this
 variable outranks `/effort`, and injecting it would lock in-session switching (see the table above).
+Tier selection is a launch flag as well: `-s --model <tier>` passes `--model <tier>` to claude, and the values of
+these 9 variables still come only from the profile.
 
 > 💡 To change `settings.json`, use Claude Code's own `/update-config` and describe what you want
 > in natural language (e.g. "allow npm commands") — safer than letting an external tool rewrite it.

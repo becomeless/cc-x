@@ -68,43 +68,116 @@ func TestApplyManaged(t *testing.T) {
 	}
 }
 
-func TestApplyModelOverride(t *testing.T) {
-	keys := append([]string{"CLAUDE_CODE_SUBAGENT_MODEL"}, tierModelKeys...)
-	reset := func() {
-		for _, k := range keys {
-			t.Setenv(k, "orig") // 注册还原；随后各用例自行改值
+// tierKeys 是四个档位变量，顺序同 modelTiers（opus/sonnet/haiku/fable）。
+var tierKeys = []string{
+	"ANTHROPIC_DEFAULT_OPUS_MODEL",
+	"ANTHROPIC_DEFAULT_SONNET_MODEL",
+	"ANTHROPIC_DEFAULT_HAIKU_MODEL",
+	"ANTHROPIC_DEFAULT_FABLE_MODEL",
+}
+
+// staleManaged 把全部受管键预置成陈旧值（测试结束由 t.Setenv 还原）：
+// 目标配置没用到的键必须被清掉，而不是残留。
+func staleManaged(t *testing.T) {
+	t.Helper()
+	for _, k := range config.ManagedKeys() {
+		t.Setenv(k, "stale")
+	}
+}
+
+// 档位名规范化：四个档位都合法，忽略大小写与首尾空白；模型名等其它值一律不合法。
+// 用例与 npm 版 session.test.ts 的 normalizeTier 表逐条相同（两版行为必须一致）。
+func TestNormalizeTier(t *testing.T) {
+	valid := map[string]string{
+		"opus": "opus", "sonnet": "sonnet", "haiku": "haiku", "fable": "fable",
+		"Opus": "opus", "OPUS": "opus", "sOnNeT": "sonnet", "FABLE": "fable", // 忽略大小写
+		" opus": "opus", "opus ": "opus", "\thaiku\n": "haiku", " \r\n\v\ffable \t": "fable", "  Fable  ": "fable", // 去首尾空白
+	}
+	for in, want := range valid {
+		if got, ok := NormalizeTier(in); !ok || got != want {
+			t.Errorf("NormalizeTier(%q)=(%q,%v)，want (%q,true)", in, got, ok, want)
 		}
 	}
-
-	reset()
-	ApplyModelOverride("m1", "")
-	for _, k := range keys {
-		if os.Getenv(k) != "m1" {
-			t.Fatalf("-model 应覆盖四档位与子代理：%s=%q", k, os.Getenv(k))
+	invalid := []string{
+		"claude-opus-5-6", "deepseek-v4-pro", "glm-5.2", "mimo-v2.5-pro", // 完整模型名：要换模型去配置里改
+		"opusplan", "default", "inherit", // Claude Code 的其它别名，不属于配置的四个档位
+		"sonnet[1m]", "opus extra", "opu", "opusx", "opus,", "o-pus", "opus_", // 形近但不是档位名
+		"", "   ", "\t\n", // 空（缺值/空值另有 "requires a value" 检查，这里也不是档位）
+		"opus\u00a0", "\u0085opus", "\ufeffopus", // 非 ASCII 空白不剥离（只认 ASCII 空白，两版一致）
+		"ha\u0130ku", "opus\u017f", // 非 ASCII 字母不做大小写折叠
+	}
+	for _, in := range invalid {
+		if got, ok := NormalizeTier(in); ok {
+			t.Errorf("NormalizeTier(%q) 不应合法，got %q", in, got)
 		}
 	}
+}
 
-	reset()
-	ApplyModelOverride("", "sub")
-	if os.Getenv("ANTHROPIC_DEFAULT_HAIKU_MODEL") != "sub" || os.Getenv("CLAUDE_CODE_SUBAGENT_MODEL") != "sub" {
-		t.Fatalf("-subagent-model 应换 haiku 档和子代理")
+// 选档位不改任何环境变量：四个 ANTHROPIC_DEFAULT_*_MODEL 逐个等于配置里的值，官方档（映射表为空）则全部清除。
+// 这是本次修复的核心——以前 --model <名> 会把它们全改成同一个模型，官方账号下 Fable 档因此被顶掉。
+func TestTierSelectKeepsTierModels(t *testing.T) {
+	staleManaged(t)
+	third := config.Provider{Name: "x", Env: map[string]string{
+		"ANTHROPIC_DEFAULT_OPUS_MODEL":   "m-opus",
+		"ANTHROPIC_DEFAULT_SONNET_MODEL": "m-sonnet",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL":  "m-haiku", // fable 留空 -> 应被清除
+		"CLAUDE_CODE_SUBAGENT_MODEL":     "haiku",
+	}}
+	official := config.Provider{Name: "官方", Builtin: "official", Env: map[string]string{}}
+	cases := []struct {
+		p    config.Provider
+		want []string // 四个档位变量应有的值，顺序同 tierKeys
+	}{
+		{third, []string{"m-opus", "m-sonnet", "m-haiku", ""}},
+		{official, []string{"", "", "", ""}},
 	}
-	for _, k := range []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"} {
-		if os.Getenv(k) != "orig" {
-			t.Fatalf("-subagent-model 不应动主会话档位：%s=%q", k, os.Getenv(k))
+	for _, c := range cases {
+		for _, tier := range modelTiers {
+			ApplyManaged(c.p)
+			ApplySubagentTier("")   // 没给 --subagent-model：子代理变量也原样来自配置
+			args := ModelArgs(tier) // 先产生启动参数、再查环境变量：ModelArgs 若顺手改了环境，下面就会发现
+			for i, k := range tierKeys {
+				if got := os.Getenv(k); got != c.want[i] {
+					t.Fatalf("%s 选 %s 档后 %s=%q，应与配置一致（%q）", c.p.Name, tier, k, got, c.want[i])
+				}
+			}
+			if got := os.Getenv("CLAUDE_CODE_SUBAGENT_MODEL"); got != c.p.Env["CLAUDE_CODE_SUBAGENT_MODEL"] {
+				t.Fatalf("%s 选 %s 档不应动子代理变量：CLAUDE_CODE_SUBAGENT_MODEL=%q", c.p.Name, tier, got)
+			}
+			if !reflect.DeepEqual(args, []string{"--model", tier}) {
+				t.Fatalf("--model %s 应只产生启动参数，got %v", tier, args)
+			}
 		}
 	}
-
-	reset()
-	ApplyModelOverride("main", "sub")
-	if os.Getenv("ANTHROPIC_DEFAULT_OPUS_MODEL") != "main" || os.Getenv("ANTHROPIC_DEFAULT_HAIKU_MODEL") != "sub" || os.Getenv("CLAUDE_CODE_SUBAGENT_MODEL") != "sub" {
-		t.Fatalf("两者都给：主档位用 model，haiku 与子代理用 subagent")
+	if ModelArgs("") != nil {
+		t.Fatalf("没选档不应传参：%v", ModelArgs(""))
 	}
+}
 
-	reset()
-	ApplyModelOverride("  ", "")
-	if os.Getenv("ANTHROPIC_DEFAULT_OPUS_MODEL") != "orig" {
-		t.Fatalf("空白值应视为未给")
+// --subagent-model 只动子代理这一个变量，设成的是档位名（不是该档位的模型名）；四个档位变量与其余受管键不动。
+func TestApplySubagentTier(t *testing.T) {
+	staleManaged(t)
+	third := config.Provider{Name: "x", Env: map[string]string{
+		"ANTHROPIC_DEFAULT_OPUS_MODEL":   "m-opus",
+		"ANTHROPIC_DEFAULT_SONNET_MODEL": "m-sonnet",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL":  "m-haiku",
+		"ANTHROPIC_DEFAULT_FABLE_MODEL":  "m-fable",
+	}}
+	official := config.Provider{Name: "官方", Builtin: "official", Env: map[string]string{}}
+	for _, p := range []config.Provider{third, official} {
+		for _, tier := range modelTiers {
+			ApplyManaged(p)
+			ApplySubagentTier(tier)
+			for _, k := range config.ManagedKeys() {
+				want := p.Env[k] // 没给 --subagent-model 时的值：ApplyManaged 的结果
+				if k == "CLAUDE_CODE_SUBAGENT_MODEL" {
+					want = tier
+				}
+				if got := os.Getenv(k); got != want {
+					t.Fatalf("%s 用 --subagent-model %s 后 %s=%q，应仍为 %q（只该动 CLAUDE_CODE_SUBAGENT_MODEL）", p.Name, tier, k, got, want)
+				}
+			}
+		}
 	}
 }
 

@@ -1,6 +1,6 @@
 // Command xx 是 ccx 的 Go 原生入口：解析参数 -> 分派到 CLI 路径或交互菜单。
 //
-// 铁律：API、密钥和模型映射只走 9 个受管环境变量（effort 走 --effort 启动参数，见 env.EffortArgs）；唯一配置写入是用户主动触发的 onboarding 布尔字段。
+// 铁律：API、密钥和模型映射只走 9 个受管环境变量（effort 走 --effort、选档走 --model 启动参数，见 env.EffortArgs / env.ModelArgs）；唯一配置写入是用户主动触发的 onboarding 布尔字段。
 package main
 
 import (
@@ -38,8 +38,8 @@ type options struct {
 	lang         string
 
 	// 以下是「本次启用」的非交互扩展（给脚本/自动化用），都只在 -s 下有意义：
-	model         string   // --model：四档位 + 子代理都换成它
-	subagentModel string   // --subagent-model：只换子代理与 haiku 档
+	model         string   // --model：本次用哪个档位（已规范化为 opus/sonnet/haiku/fable；只选档，不改档位对应的模型）
+	subagentModel string   // --subagent-model：子代理用哪个档位（已规范化；只设 CLAUDE_CODE_SUBAGENT_MODEL）
 	effort        string   // --effort：覆盖配置里的 effort 档
 	quiet         bool     // -q/--quiet：不打印启动横幅（保证 stdout 只有 claude 的输出）
 	check         bool     // --check：只校验配置名存在，不启动
@@ -51,15 +51,15 @@ var validEfforts = map[string]bool{"auto": true, "low": true, "medium": true, "h
 
 func main() {
 	opts, err := parseArgs(os.Args[1:])
+	// 产出任何文案前（含参数错误里的 usageError）先定语言：--lang > providers.json 的 lang（只读探测，不建文件）> 环境 > zh。
+	// parseArgs 出错时同样返回已解析的部分，所以错误路径上也能拿到 --lang / --store-dir。
+	earlyStoreLang := config.PeekStoreLang(config.ResolveStorePaths(opts.storeDir))
+	i18n.SetLang(i18n.ResolveLang(config.Lang(opts.lang), earlyStoreLang))
+
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "  %s\n", err.Error())
 		os.Exit(1)
 	}
-
-	// help/version 要在产出任何文案前定语言：--lang > providers.json 的 lang（只读探测，不建文件）> 环境 > zh。
-	earlyStoreLang := config.PeekStoreLang(config.ResolveStorePaths(opts.storeDir))
-	i18n.SetLang(i18n.ResolveLang(config.Lang(opts.lang), earlyStoreLang))
-
 	if opts.showVersion {
 		fmt.Println(version)
 		return
@@ -162,6 +162,21 @@ func parseArgs(argv []string) (options, error) {
 	if o.effort != "" && !validEfforts[o.effort] {
 		return o, fmt.Errorf("--effort must be one of auto|low|medium|high|xhigh|max|ultracode")
 	}
+	// --model / --subagent-model 只接受四个档位名，模型名等一律报错、不启动（命令行只选档，不改档位对应的模型）。
+	// 排在「必须配合 -s」之前，与 npm 版 validateLaunchOpts 的检查顺序一致。
+	for _, f := range []struct {
+		flag string
+		dst  *string
+	}{{"--model", &o.model}, {"--subagent-model", &o.subagentModel}} {
+		if *f.dst == "" {
+			continue
+		}
+		tier, ok := env.NormalizeTier(*f.dst)
+		if !ok {
+			return o, &usageError{"error.modelTier", []any{f.flag, *f.dst}}
+		}
+		*f.dst = tier
+	}
 	if !o.session && (o.model != "" || o.subagentModel != "" || o.effort != "" || o.quiet || len(o.passthrough) > 0) {
 		return o, fmt.Errorf("--model/--subagent-model/--effort/--quiet/-- only work with -s (session launch)")
 	}
@@ -184,6 +199,15 @@ func setLaunchOpt(o *options, flag, v string) {
 		o.effort = v
 	}
 }
+
+// usageError 是要按界面语言出文案的参数错误：key/args 交给 i18n.T，等到 main 定好语言、打印时才翻译
+// （parseArgs 自己不定语言）。其余参数错误沿用英文固定文案。
+type usageError struct {
+	key  string
+	args []any
+}
+
+func (e *usageError) Error() string { return i18n.T(e.key, e.args...) }
 
 func dispatch(o options) int {
 	paths := config.ResolveStorePaths(o.storeDir)
@@ -324,8 +348,8 @@ func launchSession(p config.Provider, o options) int {
 		return 1
 	}
 	env.ApplyManaged(p)
-	env.ApplyModelOverride(o.model, o.subagentModel)
-	args := append(env.ResolveEffortArgs(p, o.effort), o.passthrough...)
+	env.ApplySubagentTier(o.subagentModel)
+	args := sessionArgs(p, o)
 	if runtime.GOOS != "windows" {
 		// banner 已打印（os.Stdout 直写无缓冲）；exec 成功则永不返回，退出码由 claude 本体透传。
 		if err := launch.LaunchSessionExec(bin, args...); err != nil {
@@ -340,6 +364,14 @@ func launchSession(p config.Provider, o options) int {
 		return 1
 	}
 	return code
+}
+
+// sessionArgs 是启动 claude 的完整参数：xx 自己加的（--effort、--model <档>）在前，用户透传（-- 之后）在后。
+// xx 自己加的参数不能压过用户显式传的：透传里的 --model / --effort 排在后面、仍然优先。
+// 两个参数都不给时就是 EffortArgs(p) + 透传，与以前完全一样。
+func sessionArgs(p config.Provider, o options) []string {
+	args := append(env.ResolveEffortArgs(p, o.effort), env.ModelArgs(o.model)...)
+	return append(args, o.passthrough...)
 }
 
 // listEntry 是 `xx -l --json` 的一条记录。只含元数据，**绝不含密钥**（只给「是否有 key」的布尔）。
@@ -429,31 +461,35 @@ func runList(store *config.Store) {
 }
 
 func printHelp() {
+	// 每行 `  <选项，补齐到 27 列>   <说明>`，说明列全部对齐（27 = 最长的一行 `    --subagent-model <tier>`；
+	// 长选项前补 4 个空格，让 -- 和短选项行的 -- 对齐）。出现更长的选项时调这个宽度。
+	row := func(flag, key string) { fmt.Printf("  %-27s   %s\n", flag, i18n.T(key)) }
+
 	fmt.Println("Usage: xx [options] [name]")
 	fmt.Println("")
 	fmt.Println("  " + i18n.T("cli.desc"))
 	fmt.Println("")
 	fmt.Println("Commands:")
-	fmt.Printf("  update                     %s\n", i18n.T("cli.cmd.update"))
+	row("update", "cli.cmd.update")
 	fmt.Println("")
 	fmt.Println("Arguments:")
-	fmt.Printf("  name                       %s\n", i18n.T("cli.arg.name"))
+	row("name", "cli.arg.name")
 	fmt.Println("")
 	fmt.Println("Options:")
-	fmt.Printf("  -s, --session              %s\n", i18n.T("cli.opt.session"))
-	fmt.Printf("  -l, --list                 %s\n", i18n.T("cli.opt.list"))
-	fmt.Printf("      --json                 %s\n", i18n.T("cli.opt.json"))
-	fmt.Printf("  -q, --quiet                %s\n", i18n.T("cli.opt.quiet"))
-	fmt.Printf("      --model <name>         %s\n", i18n.T("cli.opt.model"))
-	fmt.Printf("      --subagent-model <n>   %s\n", i18n.T("cli.opt.subagentModel"))
-	fmt.Printf("      --effort <level>       %s\n", i18n.T("cli.opt.effort"))
-	fmt.Printf("      --check                %s\n", i18n.T("cli.opt.check"))
-	fmt.Printf("      -- <claude args...>    %s\n", i18n.T("cli.opt.passthrough"))
-	fmt.Printf("      --store-dir <dir>      %s\n", i18n.T("cli.opt.storeDir"))
-	fmt.Printf("      --default-scope <s>    %s\n", i18n.T("cli.opt.defaultScope"))
-	fmt.Printf("      --lang <zh|en>         %s\n", i18n.T("cli.opt.lang"))
-	fmt.Printf("  -v, --version              %s\n", i18n.T("cli.opt.version"))
-	fmt.Printf("  -h, --help                 %s\n", i18n.T("cli.opt.help"))
+	row("-s, --session", "cli.opt.session")
+	row("-l, --list", "cli.opt.list")
+	row("    --json", "cli.opt.json")
+	row("-q, --quiet", "cli.opt.quiet")
+	row("    --model <tier>", "cli.opt.model")
+	row("    --subagent-model <tier>", "cli.opt.subagentModel")
+	row("    --effort <level>", "cli.opt.effort")
+	row("    --check", "cli.opt.check")
+	row("    -- <claude args...>", "cli.opt.passthrough")
+	row("    --store-dir <dir>", "cli.opt.storeDir")
+	row("    --default-scope <s>", "cli.opt.defaultScope")
+	row("    --lang <zh|en>", "cli.opt.lang")
+	row("-v, --version", "cli.opt.version")
+	row("-h, --help", "cli.opt.help")
 }
 
 func backupCommand(file string) string {

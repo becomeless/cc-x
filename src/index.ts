@@ -4,7 +4,7 @@
  *
  * 入口：解析 CLI 参数 → 分派到 CLI 路径（--list / xx <name> / -s）或交互菜单（TUI）。
  *
- * 铁律：API、密钥和模型映射只走 9 个受管环境变量（effort 走 --effort 启动参数，见 env/session.ts effortArgs）；唯一配置写入是用户主动触发的 onboarding 布尔字段。详见 AGENTS.md / plan §2。
+ * 铁律：API、密钥和模型映射只走 9 个受管环境变量（effort 走 --effort、选档走 --model 启动参数，见 env/session.ts effortArgs / modelArgs）；唯一配置写入是用户主动触发的 onboarding 布尔字段。详见 AGENTS.md / plan §2。
  */
 import { createRequire } from 'node:module';
 import { Command, Option } from 'commander';
@@ -13,6 +13,7 @@ import { launchSession } from './actions.js';
 import { getProviderState, loadStore, peekStoreLang, resolveStorePaths, StoreError, type Provider, type Store, type StorePaths } from './config/store.js';
 import { loadPresets } from './config/presets.js';
 import { setDefault } from './env/default.js';
+import { normalizeTier } from './env/session.js';
 import { providerDisplayName, resolveLang, setLang, T } from './i18n/index.js';
 import { buildListEntries } from './listjson.js';
 import { currentTerminalLine } from './runtime-info.js';
@@ -31,6 +32,7 @@ interface GlobalOpts {
   json?: boolean;
   quiet?: boolean;
   check?: boolean;
+  /** 命令行原始值；只接受四个档位名（validateLaunchOpts 校验），启动前经 normalizeTier 规范化。 */
   model?: string;
   subagentModel?: string;
   effort?: string;
@@ -77,8 +79,8 @@ function main(): void {
     .option('-l, --list', T('cli.opt.list'))
     .option('--json', T('cli.opt.json'))
     .option('-q, --quiet', T('cli.opt.quiet'))
-    .option('--model <name>', T('cli.opt.model'))
-    .option('--subagent-model <name>', T('cli.opt.subagentModel'))
+    .option('--model <tier>', T('cli.opt.model'))
+    .option('--subagent-model <tier>', T('cli.opt.subagentModel'))
     .addOption(new Option('--effort <level>', T('cli.opt.effort')).choices(VALID_EFFORTS))
     .option('--check', T('cli.opt.check'))
     .option('--store-dir <dir>', T('cli.opt.storeDir'))
@@ -166,8 +168,8 @@ async function dispatch(name: string | undefined, opts: GlobalOpts): Promise<voi
     if (opts.session) {
       launchSession(target, {
         quiet: opts.quiet,
-        model: opts.model,
-        subagentModel: opts.subagentModel,
+        model: normalizeTier(opts.model), // validateLaunchOpts 已保证给了值就是合法档位
+        subagentModel: normalizeTier(opts.subagentModel),
         effort: opts.effort,
         passthrough: opts.passthrough,
       });
@@ -181,11 +183,16 @@ function findProviderForCli(store: Store, name: string): Provider | undefined {
   return store.providers.find((p) => p.name === name) ?? store.providers.find((p) => providerDisplayName(p) === name);
 }
 
-/** 选项组合校验（对齐 Go 版 parseArgs）。返回错误文案，合法返回 undefined。 */
+/** 选项组合校验（对齐 Go 版 parseArgs，检查顺序也一致）。返回错误文案，合法返回 undefined。 */
 function validateLaunchOpts(o: GlobalOpts): string | undefined {
   // 与 Go 版一致：--model= / --subagent-model= / --effort= 给了空值是错误，不当作没给
   for (const [flag, v] of [['--model', o.model], ['--subagent-model', o.subagentModel], ['--effort', o.effort]] as const) {
     if (v !== undefined && v.trim() === '') return `${flag} requires a value`;
+  }
+  // --model / --subagent-model 只接受四个档位名，模型名等一律报错、不启动（命令行只选档，不改档位对应的模型）。
+  // 文案走 i18n：这是不兼容改动的迁移提示，按界面语言出。
+  for (const [flag, v] of [['--model', o.model], ['--subagent-model', o.subagentModel]] as const) {
+    if (v !== undefined && normalizeTier(v) === undefined) return T('error.modelTier', flag, v);
   }
   if (!o.session && (o.model || o.subagentModel || o.effort || o.quiet || (o.passthrough?.length ?? 0) > 0)) {
     return '--model/--subagent-model/--effort/--quiet/-- only work with -s (session launch)';
