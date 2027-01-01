@@ -1,6 +1,6 @@
 # 更新日志
 
-## 未发布
+## v0.4.37 — 2027-01-01
 
 - **不兼容改动**（Go / TypeScript 双版本对齐）：`xx <配置> -s --model` / `--subagent-model` 的取值由「模型名」改为「档位名」，只接受 `opus|sonnet|haiku|fable`（忽略大小写和首尾空白）。**以前传模型名的用法现在会报错退出、不启动 claude**（如 `--model deepseek-v4-pro`、`--model claude-opus-5-6`）。原则：命令行只选用哪个档位，绝不改档位对应的模型——每档用什么模型在配置里改（`xx` → 编辑）；官方账号和第三方配置行为一致。
   - `--model <档位>`：不再设置任何环境变量，改为启动时传 `claude --model <档位>`（做法同 `--effort`，排在 `--` 之后的透传参数前面，透传的同名参数仍然优先）。四个 `ANTHROPIC_DEFAULT_*_MODEL` 原样来自配置。
